@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.env
+.venv
+
+# IDE / editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Data / logs / reports (volumes)
+data/raw/
+data/reports/
+data/exports/
+data/processed/
+*.log
+logs/
+
+# Alembic
+backend/migrations/versions/*
+
+# Docker
+.docker/
+
+# Misc
+coverage/
+htmlcov/
+.pytest_cache/
+.tox/
+.mypy_cache/

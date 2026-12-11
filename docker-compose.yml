@@ -1,0 +1,137 @@
+# French Equity Research (FER) - Docker Compose stack
+# All services run on an internal network. Only fer-frontend (nginx) exposes
+# port 80 to the host. PostgreSQL is never exposed publicly.
+#
+#   docker compose up -d --build
+#
+
+services:
+  fer-db:
+    image: postgres:16-alpine
+    container_name: fer-db
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fer}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fer-dev-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-fer}
+      PGDATA: ${POSTGRES_DATA_DIR:-/var/lib/postgresql/data}
+    volumes:
+      - fer-db-data:${POSTGRES_DATA_DIR:-/var/lib/postgresql/data}
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/01-init-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fer} -d ${POSTGRES_DB:-fer}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - fer-internal
+
+  fer-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fer-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://fer:fer-dev-change-me@fer-db:5432/fer}
+      APP_ENV: ${APP_ENV:-development}
+      APP_DEBUG: ${APP_DEBUG:-1}
+      APP_SECRET: ${APP_SECRET_CHANGE_ME:-dev-secret-change-me}
+    depends_on:
+      fer-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - fer-reports:${REPORTS_DIR:-/app/data/reports}
+      - fer-raw:${RAW_DIR:-/app/data/raw}
+      - fer-exports:${EXPORTS_DIR:-/app/data/exports}
+    command: ["/app/entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - fer-internal
+      - fer-egress
+
+  fer-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fer-worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://fer:fer-dev-change-me@fer-db:5432/fer}
+      APP_ENV: ${APP_ENV:-development}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      COLLECTION_ENABLED: ${COLLECTION_ENABLED:-1}
+    depends_on:
+      fer-api:
+        condition: service_healthy
+    volumes:
+      - fer-reports:${REPORTS_DIR:-/app/data/reports}
+      - fer-raw:${RAW_DIR:-/app/data/raw}
+      - fer-exports:${EXPORTS_DIR:-/app/data/exports}
+    command: ["/app/worker-entrypoint.sh"]
+    networks:
+      - fer-internal
+      - fer-egress
+
+  fer-scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fer-scheduler
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://fer:fer-dev-change-me@fer-db:5432/fer}
+      APP_ENV: ${APP_ENV:-development}
+      COLLECTION_INTERVAL_HOURS: ${COLLECTION_INTERVAL_HOURS:-24}
+    depends_on:
+      fer-api:
+        condition: service_healthy
+    volumes: []
+    command: ["/app/scheduler-entrypoint.sh"]
+    networks:
+      - fer-internal
+
+  fer-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: fer-frontend
+    restart: unless-stopped
+    depends_on:
+      fer-api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - fer-logs:/var/log/nginx
+    networks:
+      - fer-internal
+
+volumes:
+  fer-db-data:
+  fer-reports:
+  fer-raw:
+  fer-exports:
+  fer-logs:
+
+networks:
+  fer-internal:
+  fer-egress:
+    # Outbound Internet access only for collectors that need it.
+    internal: false
